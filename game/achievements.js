@@ -128,6 +128,22 @@ export const ACHIEVEMENTS = [
     test: (state) => statCount(state, "quickToyCatches") >= 1,
     progress: countProgress("quickToyCatches", 1),
   },
+  {
+    id: "quest_starter",
+    name: "Quest Starter",
+    description: "Complete your first Daily Quest.",
+    reward: { points: 10 },
+    test: (state) => statCount(state, "questsCompleted") >= 1,
+    progress: countProgress("questsCompleted", 1),
+  },
+  {
+    id: "quest_hound",
+    name: "Quest Hound",
+    description: "Complete 15 Daily Quests in total.",
+    reward: { points: 40 },
+    test: (state) => statCount(state, "questsCompleted") >= 15,
+    progress: countProgress("questsCompleted", 15),
+  },
 ];
 
 // Pure. Bumps state.stats[kind] by n (default 1), creating the stats object

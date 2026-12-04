@@ -15,6 +15,7 @@ import ToyCooldown from "./ToyCooldown"; // Countdown until the free toy is back
 import Shop from "./Shop"; // Buyable items, spends points
 import StatFeedback from "./StatFeedback"; // Floating toast for stat changes from item use / shop buys
 import Achievements from "./Achievements"; // Presentational achievements list
+import Quests from "./Quests"; // Presentational daily-quests list
 import Bark from "../assets/dogBarking.mp3"; // Sound assets for pet interactions
 import { Audio } from 'expo-av'; // Module for handling audio playback
 import {
@@ -30,7 +31,8 @@ import {
   describeChange,
 } from "../game/petState"; // Pure game rules — see game/petState.js
 import { recordEvent, checkAchievements, achievementProgress } from "../game/achievements"; // Milestones system, built on the same pure-state convention
-import { buildFeedbackMessages } from "../game/feedback"; // Orders stat-delta + achievement-unlock messages into a queue instead of one overwriting the other
+import { rollQuests, checkQuests, questProgress } from "../game/quests"; // Daily Quests system, built on the same pure-state convention
+import { buildFeedbackMessages } from "../game/feedback"; // Orders stat-delta + achievement-unlock + quest-complete messages into a queue instead of one overwriting the other
 import { loadState, saveState } from "../game/petStorage"; // AsyncStorage persistence
 
 // How often the "time passes" tick runs while the app is open. This is the
@@ -73,6 +75,10 @@ const PetApp = () => {
   // rendered alongside Shop — see the JSX below.
   const [showAchievements, setShowAchievements] = useState(false);
 
+  // Whether the Daily Quests panel is currently shown. Same toggle pattern
+  // as showAchievements, rendered next to it.
+  const [showQuests, setShowQuests] = useState(false);
+
   // Function to trigger device vibration as feedback.
   const triggerVibrationFeedback = () => {
     Vibration.vibrate(100); // Vibrate for 100 milliseconds
@@ -110,11 +116,16 @@ const PetApp = () => {
 
     const hydrate = async () => {
       const loaded = await loadState();
-      const caughtUp = applyElapsed(loaded, Date.now());
+      const now = Date.now();
+      const caughtUp = applyElapsed(loaded, now);
+      // Rolls in today's Daily Quests if there are none yet, or if the saved
+      // ones are from a previous day (app was closed across midnight) — see
+      // game/quests.js's rollQuests(). No-ops (same reference) otherwise.
+      const withQuests = rollQuests(caughtUp, now);
       if (cancelled) return;
-      stateRef.current = caughtUp;
-      setState(caughtUp);
-      await saveState(caughtUp, { force: true });
+      stateRef.current = withQuests;
+      setState(withQuests);
+      await saveState(withQuests, { force: true });
 
       tickId = setInterval(() => {
         // Read from stateRef (not a setState updater) so saveState() below
@@ -129,7 +140,14 @@ const PetApp = () => {
         // was last consumed) has elapsed — see maybeRegenToy() in
         // game/petState.js. No-ops (returns the same reference) when a
         // regen isn't due yet.
-        const next = maybeRegenToy(afterDecay, now);
+        const regenned = maybeRegenToy(afterDecay, now);
+        // Rolls over to a new day's Daily Quests while the app is open, so
+        // a long-running session still gets fresh quests at midnight
+        // instead of only on the next cold start. No toast for this —
+        // same reasoning as the toy-regen tick: a background timer firing
+        // this shouldn't interrupt the player. No-ops most ticks (same
+        // reference) since the day hasn't changed.
+        const next = rollQuests(regenned, now);
 
         stateRef.current = next;
         if (isMountedRef.current) setState(next);
@@ -207,23 +225,46 @@ const PetApp = () => {
     const prev = stateRef.current;
     if (!prev) return;
 
-    let next = fn(prev);
-    if (next === prev) {
+    const now = Date.now();
+    // Roll BEFORE the action, so if today's quests don't exist yet (or are
+    // stale), this action's own stat bump lands against the fresh
+    // baseline — never counted as "already progress" from before the roll.
+    const rolled = rollQuests(prev, now);
+
+    let next = fn(rolled);
+    if (next === rolled) {
+      // The action itself was a no-op (fn didn't change anything), but the
+      // quest roll above might still have changed `rolled` vs `prev` (a
+      // new day) — persist that silently, with no toast, so it isn't lost.
+      if (rolled !== prev) {
+        stateRef.current = rolled;
+        if (isMountedRef.current) setState(rolled);
+        saveState(rolled, { force: true });
+      }
       return; // no-op action — nothing changed, nothing to feed back
     }
 
     for (const kind of kinds) {
       next = recordEvent(next, kind);
     }
-    const { state: withAchievements, unlocked } = checkAchievements(next, Date.now());
+    let { state: withAchievements, unlocked } = checkAchievements(next, now);
     next = withAchievements;
+
+    // Complete any of today's quests this action just finished, then check
+    // achievements once more so a questsCompleted-based achievement (Quest
+    // Starter/Quest Hound) can unlock in the very same action.
+    const { state: withQuests, completed: questsCompleted } = checkQuests(next, now);
+    next = withQuests;
+    const { state: withAchievements2, unlocked: unlockedAgain } = checkAchievements(next, now);
+    next = withAchievements2;
+    unlocked = unlocked.concat(unlockedAgain);
 
     stateRef.current = next;
     if (isMountedRef.current) setState(next);
     saveState(next, { force: true }); // force-save exactly once, outside the updater
 
     const change = describeChange(prev, next);
-    const messages = buildFeedbackMessages({ change, unlocked, fallbackLabel, fallbackTone });
+    const messages = buildFeedbackMessages({ change, unlocked, fallbackLabel, fallbackTone, questsCompleted });
     if (messages.length > 0 && isMountedRef.current) {
       // Give each message in this action's result its own nonce (keeping
       // the existing per-action counter pattern) so StatFeedback re-animates
@@ -321,6 +362,11 @@ const PetApp = () => {
           onPress={() => setShowAchievements((prevShown) => !prevShown)}
         />
         {showAchievements ? <Achievements items={achievementProgress(state)} /> : null}
+        <Button
+          title={showQuests ? "Hide Quests" : "Daily Quests"}
+          onPress={() => setShowQuests((prevShown) => !prevShown)}
+        />
+        {showQuests ? <Quests items={questProgress(state)} /> : null}
       </View>
 
       <TapGestureHandler onHandlerStateChange={handleTap}>

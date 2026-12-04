@@ -29,10 +29,17 @@
 //   - fallbackLabel / fallbackTone: used when `change.changed` is false,
 //     exactly like the pre-queue behaviour (e.g. a Shop purchase, which
 //     moves points/inventory but none of the three watched stats).
+//   - questsCompleted: the `checkQuests()` result's `completed` array (list
+//     of catalogue entries, plus the daily_bonus pseudo-entry, with a
+//     `.name`), or empty/undefined if none — see game/quests.js. Ordered
+//     AFTER the achievement-unlock message (delta, then achievement unlock,
+//     then quest), and tagged `kind: "unlock"` for the same carry-forward
+//     reason achievement-unlock messages are. Omitting this param entirely
+//     leaves every existing call signature/output byte-identical.
 // Returns [] when there's nothing to show at all (no change, no fallback,
 // no unlocks) — callers should treat an empty array as "no toast this
 // action", same as the old "message stays empty" case.
-export function buildFeedbackMessages({ change, unlocked, fallbackLabel, fallbackTone }) {
+export function buildFeedbackMessages({ change, unlocked, fallbackLabel, fallbackTone, questsCompleted }) {
   const messages = [];
 
   if (change && change.changed) {
@@ -49,6 +56,17 @@ export function buildFeedbackMessages({ change, unlocked, fallbackLabel, fallbac
     const names = unlocked.map((a) => a.name).join(", ");
     messages.push({
       message: `Achievement${unlocked.length > 1 ? "s" : ""} unlocked: ${names}`,
+      tone: "good",
+      kind: "unlock",
+    });
+  }
+
+  if (questsCompleted && questsCompleted.length > 0) {
+    // Same "surface every name, not just a count" wording convention as the
+    // achievement-unlock message above.
+    const names = questsCompleted.map((q) => q.name).join(", ");
+    messages.push({
+      message: `Quest${questsCompleted.length > 1 ? "s" : ""} complete: ${names}`,
       tone: "good",
       kind: "unlock",
     });

@@ -1,5 +1,48 @@
 # NEXT.md
 
+## Daily Quests (this pass)
+
+- ✅ **New Daily Quests system.** `game/quests.js` — pure, same
+  no-mutation/same-reference-on-no-op convention as `petState.js`/
+  `achievements.js`. An 8-entry `QUEST_CATALOGUE` (pet x10/x25, play x3/x6,
+  use 2/4 items, buy 1 item, use the Toy x2); each local calendar day
+  `rollQuests()` deterministically picks 3 of them (`pickQuestIds()`, a
+  hashed-day seed, no `Math.random`) and snapshots `state.stats` as a
+  `baseline` so only progress made *after* the roll counts. `checkQuests()`
+  completes a quest the moment its target is hit, pays its reward via the
+  existing `awardPoints()`, bumps a new `stats.questsCompleted` counter, and
+  pays a one-time `ALL_DONE_BONUS` (20 pts) when all 3 are done. Everything
+  lives inside the existing single state object under `state.quests` — no
+  new AsyncStorage key, no `SCHEMA_VERSION` bump.
+- New presentational `components/Quests.js` (progress bars, styled like
+  `Achievements.js`), toggled by a "Daily Quests" button next to the
+  Achievements toggle in `components/PetApp.js`. `PetApp.js` rolls quests on
+  hydrate, on every tick (so midnight rollover works while the app stays
+  open, no toast for it), and before each action (so the baseline is always
+  fresh), then runs `checkQuests()` + a second `checkAchievements()` pass so
+  the two new quest-themed achievements below can unlock in the same tap.
+- `game/feedback.js`'s `buildFeedbackMessages()` gained an optional
+  `questsCompleted` param, producing a `kind: "unlock"` toast ordered after
+  any achievement-unlock message; omitting it leaves output unchanged.
+- `game/achievements.js` gained 2 entries keyed on `questsCompleted`:
+  "Quest Starter" (1 quest, 10 pts) and "Quest Hound" (15 quests, 40 pts).
+- New `scripts/check-quests.mjs`, wired into `npm test`.
+
+### Follow-ups for a future pass
+
+1. **No quest streak.** Completing all 3 quests several days in a row
+   doesn't track or reward a streak — would need one more counter
+   (`state.quests.streak` or similar) plus deciding what resets it (a
+   missed day? which timezone edge counts as "missed"?).
+2. **No reroll button.** Today's 3 quests are fixed once rolled; a player
+   stuck with 3 quests they dislike (e.g. all requiring the Shop) has no
+   way to shuffle them without waiting for the next calendar day.
+3. **Unverified on a real device.** Like several earlier passes' UI work,
+   the new `Quests` panel/toggle button and the midnight tick-rollover path
+   have only been exercised via the plain-Node check scripts — not on an
+   actual phone/simulator (tap targets, scroll behavior, and the
+   on-the-day-boundary tick have not been visually confirmed).
+
 ## Inventory grouping (this pass)
 
 - ✅ **`components/Inventory.js` now groups by `item.id`** instead of
